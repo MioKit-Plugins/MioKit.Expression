@@ -12,7 +12,15 @@ public sealed class SettingChangedEventArgs(
     public ExpressionSettingsSnapshot OldValue { get; } = oldValue;
     public ExpressionSettingsSnapshot NewValue { get; } = newValue;
     public long Revision { get; } = revision;
-    public bool ScriptChanged => OldValue.ScriptEnabled != NewValue.ScriptEnabled || OldValue.ScriptContent != NewValue.ScriptContent;
+    public bool ScriptChanged => JavaScriptChanged
+        || OldValue.ScriptContent != NewValue.ScriptContent
+        || OldValue.LuaScriptEnabled != NewValue.LuaScriptEnabled
+        || OldValue.LuaScriptContent != NewValue.LuaScriptContent;
+
+    internal bool JavaScriptChanged =>
+        OldValue.ScriptEnabled != NewValue.ScriptEnabled ||
+        OldValue.JavaScriptEnabled != NewValue.JavaScriptEnabled ||
+        (NewValue.ScriptEnabled && NewValue.JavaScriptEnabled && OldValue.ScriptContent != NewValue.ScriptContent);
 }
 
 public record SettingValidationResult
@@ -183,21 +191,15 @@ public static class ExpressionSettings
         return ExpressionResultFormatter.Format(value, settings.DecimalPrecision, settings.UseThousandsSeparator, CultureInfo.CurrentCulture);
     }
 
-    public static SettingChangedEventArgs? Apply(string code, int decimalPrecision, bool useThousandsSeparator, bool scriptEnabled) =>
-        Store.Update(_ => new ExpressionSettingsSnapshot
-        {
-            ScriptContent = code ?? string.Empty,
-            DecimalPrecision = decimalPrecision,
-            UseThousandsSeparator = useThousandsSeparator,
-            ScriptEnabled = scriptEnabled
-        });
-
     public static string GetFullScriptContent(ExpressionSettingsSnapshot settings)
+        => GetFullScriptContent(settings.ScriptContent);
+
+    internal static string GetFullScriptContent(string source)
     {
         var builtIn = GetBuiltInScript();
-        return string.IsNullOrWhiteSpace(settings.ScriptContent)
+        return string.IsNullOrWhiteSpace(source)
             ? builtIn
-            : $"{builtIn}{Environment.NewLine}{Environment.NewLine}// 用户自定义脚本{Environment.NewLine}{settings.ScriptContent}";
+            : $"{builtIn}{Environment.NewLine}{Environment.NewLine}// 用户自定义脚本{Environment.NewLine}{source}";
     }
 
     private static ExpressionSettingsSnapshot Current => Store.Current;

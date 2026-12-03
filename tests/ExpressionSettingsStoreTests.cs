@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Expression.Models;
 using Expression.Services;
 using Xunit;
@@ -79,9 +78,12 @@ public sealed class ExpressionSettingsStoreTests
             Assert.Equal("legacy", store.Current.ScriptContent);
             Assert.False(store.Current.ScriptEnabled);
             store.Update(s => s with { ScriptContent = "updated", DecimalPrecision = 0 });
-            Assert.Equal(store.Current, new ExpressionSettingsStore(path).Current);
-            using (var json = JsonDocument.Parse(File.ReadAllText(path)))
-                Assert.Equal(4, json.RootElement.EnumerateObject().Count());
+            var reloaded = new ExpressionSettingsStore(path).Current;
+            Assert.Equal("updated", reloaded.ScriptContent);
+            Assert.Equal(0, reloaded.DecimalPrecision);
+            Assert.True(reloaded.JavaScriptEnabled);
+            Assert.True(reloaded.LuaScriptEnabled);
+            Assert.Empty(reloaded.LuaScriptFunctions);
             var content = File.ReadAllText(path);
             var original = store.Current;
             using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))

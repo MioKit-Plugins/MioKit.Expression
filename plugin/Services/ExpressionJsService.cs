@@ -1,8 +1,5 @@
-using CommunityToolkit.Mvvm.ComponentModel;
 using System.ComponentModel;
-using Expression.Interfaces;
 using Expression.Models;
-using MioKit.Webview2.Core;
 using Serilog;
 
 namespace Expression.Services;
@@ -10,34 +7,26 @@ namespace Expression.Services;
 [JsService("ExpressionService")]
 public partial class ExpressionJsService : ObservableObject, IDisposable
 {
-    private readonly IScriptEngineFactory scriptEngineFactory;
+    private readonly ExpressionWorkbenchService workbench;
     private readonly ExpressionPlugin plugin;
-    private readonly ExpressionScriptLifecycle scriptLifecycle;
+    private readonly ExpressionSettingsStore store;
     private readonly ILogger logger;
     private bool lastGlobalCalculateEnabled;
 
-    public ExpressionJsService(
-        IScriptEngineFactory scriptEngineFactory,
-        ExpressionPlugin plugin,
-        ExpressionScriptLifecycle scriptLifecycle)
-        : this(scriptEngineFactory, plugin, scriptLifecycle, plugin.Context.Logger) { }
+    public ExpressionJsService(ExpressionWorkbenchService workbench, ExpressionPlugin plugin)
+        : this(workbench, plugin, plugin.Context.Logger) { }
 
-    internal ExpressionJsService(
-        IScriptEngineFactory scriptEngineFactory,
-        ExpressionPlugin plugin,
-        ExpressionScriptLifecycle scriptLifecycle,
-        ILogger logger)
+    internal ExpressionJsService(ExpressionWorkbenchService workbench, ExpressionPlugin plugin, ILogger logger)
     {
-        this.scriptEngineFactory = scriptEngineFactory;
+        this.workbench = workbench;
         this.plugin = plugin;
-        this.scriptLifecycle = scriptLifecycle;
         this.logger = logger.ForContext<ExpressionJsService>();
+        store = workbench.Store;
         lastGlobalCalculateEnabled = GlobalCalculateEnabled;
         plugin.PropertyChanged += OnPluginPropertyChanged;
+        store.Changed += OnConfigurationChanged;
     }
 
-    // Both the host's configuration form and the WebView edit this same EAV.
-    // Keep it out of settings.json and the script editor's pending save snapshot.
     public bool GlobalCalculateEnabled
     {
         get => plugin.GetAllowCalculateWithoutAttach() == true;
@@ -48,6 +37,67 @@ public partial class ExpressionJsService : ObservableObject, IDisposable
         }
     }
 
+    public event EventHandler<ExpressionLogEventArgs>? LogEmitted;
+    public event EventHandler<ExpressionConfigurationChangedEventArgs>? ConfigurationChanged;
+
+    public ExpressionWorkbenchSettingsDto GetWorkbenchSettings() => workbench.GetWorkbenchSettings();
+
+    public ExpressionFunctionInfo[] ListFunctions() => workbench.ListFunctions();
+
+    public string GetBuiltInScript() => ExpressionSettings.GetBuiltInScript();
+
+    public string GetLuaReference() => """
+        -- 应用后，在搜索框中输入 double(21) 得到 42。
+        -- 内置函数包括 add、multiply、avg、maximum、minimum、factorial、
+        -- fib、isPrime、toBase、fromBase、roundTo、percent、random、randomInt。
+        return {
+            double = function(n)
+                return n * 2
+            end
+        }
+        """;
+
+    public async Task<LuaScriptCheckResult> CheckScript(string language, string source)
+    {
+        try
+        {
+            return await workbench.CheckDraftAsync(language, source, message => EmitLog("info", message))
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.Warning(ex, "Failed to check expression draft");
+            return new() { Message = ex.Message };
+        }
+    }
+
+    public async Task<CalculateResult> TestScript(
+        string language, string source, string expression, int decimalPrecision, bool useThousandsSeparator)
+    {
+        try
+        {
+            var result = await workbench.TestDraftAsync(language, source, expression, decimalPrecision,
+                useThousandsSeparator, message => EmitLog("info", message)).ConfigureAwait(false);
+            if (result.Success)
+                EmitLog("info", $"{expression} = {result.Result}");
+            else
+                EmitLog("error", result.Error ?? "计算失败");
+            return result;
+        }
+        catch (Exception ex)
+        {
+            logger.Warning(ex, "Failed to calculate expression draft");
+            EmitLog("error", ex.Message);
+            return new() { Error = ex.Message };
+        }
+    }
+
+    public Task<ApplyResult> ApplyWorkbenchSettings(
+        string javaScriptSource, string luaSource, int decimalPrecision, bool useThousandsSeparator,
+        bool scriptEnabled, bool javaScriptEnabled, bool luaScriptEnabled, long expectedRevision) =>
+        workbench.ApplyWorkbenchAsync(javaScriptSource, luaSource, decimalPrecision, useThousandsSeparator,
+            scriptEnabled, javaScriptEnabled, luaScriptEnabled, expectedRevision);
+
     private void OnPluginPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         var enabled = GlobalCalculateEnabled;
@@ -56,173 +106,24 @@ public partial class ExpressionJsService : ObservableObject, IDisposable
         OnPropertyChanged(nameof(GlobalCalculateEnabled));
     }
 
-    void IDisposable.Dispose() => plugin.PropertyChanged -= OnPluginPropertyChanged;
-
-    [ObservableProperty]
-    private bool isScriptRunning;
-
-    [ObservableProperty]
-    private string availableFunctionsText = string.Empty;
-
-    public event EventHandler<ExpressionLogEventArgs>? LogEmitted;
-
-    public ExpressionSettingsDto GetSettings()
-    {
-        var settings = ExpressionSettings.Store.Current;
-        return new ExpressionSettingsDto
-        {
-            DecimalPrecision = settings.DecimalPrecision,
-            UseThousandsSeparator = settings.UseThousandsSeparator,
-            ScriptEnabled = settings.ScriptEnabled
-        };
-    }
-
-    public string GetSavedScript()
-    {
-        return ExpressionSettings.ScriptContent;
-    }
-
-    public string GetBuiltInScript()
-    {
-        return ExpressionSettings.GetBuiltInScript();
-    }
-
-    public async Task<CompileResult> CompileScript(string code)
+    private void OnConfigurationChanged(object? sender, SettingChangedEventArgs e)
     {
         try
         {
-            using var evaluator = new DebugExpressionEvaluator(scriptEngineFactory);
-            evaluator.ConsoleOutput += OnConsoleOutput;
-            var success = await evaluator.RestartAsync(code);
-            IsScriptRunning = success;
-            AvailableFunctionsText = success
-                ? string.Join(", ", evaluator.AvailableFunctions.OrderBy(static f => f))
-                : string.Empty;
-
-            EmitLog(success ? "info" : "error", success ? "脚本编译成功" : "脚本编译失败");
-
-            return new CompileResult
-            {
-                Success = success,
-                Message = success ? "脚本编译成功" : "脚本编译失败",
-                Functions = evaluator.AvailableFunctions.OrderBy(static f => f).ToArray()
-            };
+            ConfigurationChanged?.Invoke(this, new() { Revision = e.Revision });
         }
         catch (Exception ex)
         {
-            logger.Error(ex, "Failed to compile expression script");
-            IsScriptRunning = false;
-            AvailableFunctionsText = string.Empty;
-            EmitLog("error", ex.Message);
-            return new CompileResult
-            {
-                Success = false,
-                Message = ex.Message
-            };
+            logger.Warning(ex, "Failed to notify the expression workbench of a configuration change");
         }
     }
 
-    public async Task<ApplyResult> ApplyScript(string code, int decimalPrecision, bool useThousandsSeparator, bool scriptEnabled)
+    private void EmitLog(string level, string message) =>
+        LogEmitted?.Invoke(this, new() { Level = level, Message = message });
+
+    void IDisposable.Dispose()
     {
-        try
-        {
-            var change = ExpressionSettings.Apply(code, decimalPrecision, useThousandsSeparator, scriptEnabled);
-            var reload = change?.ScriptChanged == true
-                ? scriptLifecycle.WaitForPendingReloadAsync()
-                : scriptLifecycle.EnsureCurrentScriptAsync();
-            if (!await reload)
-            {
-                return new ApplyResult { Success = false, Message = "设置已保存，但脚本加载失败，请修正脚本后重试" };
-            }
-
-            return new ApplyResult
-            {
-                Success = true,
-                Message = "设置已保存"
-            };
-        }
-        catch (Exception ex)
-        {
-            logger.Error(ex, "Failed to apply expression settings");
-            return new ApplyResult
-            {
-                Success = false,
-                Message = ex.Message
-            };
-        }
+        plugin.PropertyChanged -= OnPluginPropertyChanged;
+        store.Changed -= OnConfigurationChanged;
     }
-
-    public async Task<CalculateResult> Calculate(string expression)
-    {
-        if (string.IsNullOrWhiteSpace(expression))
-        {
-            return new CalculateResult
-            {
-                Success = false,
-                Error = "表达式不能为空"
-            };
-        }
-
-        try
-        {
-            using var evaluator = new DebugExpressionEvaluator(scriptEngineFactory);
-            evaluator.ConsoleOutput += OnConsoleOutput;
-            if (ExpressionSettings.ScriptEnabled)
-            {
-                await evaluator.StartAsync(ExpressionSettings.GetFullScriptContent());
-            }
-            var result = await evaluator.EvaluateAsync(expression);
-            if (!result.Success)
-            {
-                EmitLog("error", result.ErrorMessage ?? "计算失败");
-                return new CalculateResult
-                {
-                    Success = false,
-                    Error = result.ErrorMessage
-                };
-            }
-
-            var formattedResult = ExpressionSettings.FormatResult(result.Value);
-            EmitLog("info", $"{expression} = {formattedResult}");
-            return new CalculateResult
-            {
-                Success = true,
-                Result = formattedResult
-            };
-        }
-        catch (Exception ex)
-        {
-            logger.Error(ex, "Failed to calculate expression: {Expression}", expression);
-            EmitLog("error", ex.Message);
-            return new CalculateResult
-            {
-                Success = false,
-                Error = ex.Message
-            };
-        }
-    }
-
-    private void OnConsoleOutput(object? sender, ConsoleOutputEventArgs e)
-    {
-        var level = e.Level switch
-        {
-            ConsoleOutputLevel.Warn => "warning",
-            ConsoleOutputLevel.Error => "error",
-            ConsoleOutputLevel.Debug => "debug",
-            _ => "info"
-        };
-
-        EmitLog(level, e.Message, e.Timestamp);
-    }
-
-    private void EmitLog(string level, string message, DateTime? timestamp = null)
-    {
-        LogEmitted?.Invoke(this, new ExpressionLogEventArgs
-        {
-            Level = level,
-            Message = message,
-            Timestamp = timestamp ?? DateTime.Now
-        });
-    }
-
 }

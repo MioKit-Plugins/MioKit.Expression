@@ -1,43 +1,79 @@
 import { defineStore } from 'pinia';
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, shallowRef } from 'vue';
 import { toast } from 'vue-sonner';
+
+export const scriptLabels = {
+  lua: 'Lua',
+  javascript: 'JavaScript',
+  builtin_lua: '内置 Lua',
+};
+
+const defaults = {
+  scriptContent: '',
+  luaScriptContent: '',
+  decimalPrecision: 10,
+  useThousandsSeparator: false,
+  scriptEnabled: true,
+  javaScriptEnabled: false,
+  luaScriptEnabled: true,
+};
 
 function pick(value, camelName, pascalName) {
   return value?.[camelName] ?? value?.[pascalName];
 }
 
+function readRevision(payload) {
+  const revision = pick(payload, 'revision', 'Revision');
+  return Number.isSafeInteger(revision) ? revision : null;
+}
+
+function readSettings(payload) {
+  if (readRevision(payload) === null) throw new Error('未读到已保存配置的版本');
+  return Object.fromEntries(Object.entries(defaults).map(([key, fallback]) => {
+    const pascalName = key[0].toUpperCase() + key.slice(1);
+    return [key, pick(payload, key, pascalName) ?? fallback];
+  }));
+}
+
+const sourceFields = { lua: 'luaScriptContent', javascript: 'scriptContent' };
+
 export const useExpressionStore = defineStore('expression', () => {
-  const code = ref('');
-  const builtInScript = ref('');
-  const availableFunctions = ref([]);
+  const settings = reactive({ ...defaults });
+  const savedSettings = shallowRef(null);
+  const revision = ref(null);
+  const latestRevision = ref(null);
+  const saveConflict = ref(false);
+  const needsApplyRetry = ref(false);
+  const activeLanguage = ref('lua');
+  const references = reactive({ lua: '', javascript: '' });
+  const checks = reactive({ lua: null, javascript: null });
+  const tests = reactive({ lua: null, javascript: null });
+  const appliedFunctions = ref([]);
   const logs = ref([]);
-  const testResult = ref(null);
-  const isLoading = ref(false);
-  const isCompiling = ref(false);
+  const loadError = ref('');
+  const functionsError = ref('');
+  const isLoading = ref(true);
+  const isLoadingFunctions = ref(false);
+  const isChecking = ref(false);
   const isApplying = ref(false);
   const isCalculating = ref(false);
-  const savedSnapshot = ref('');
-  const settings = reactive({
-    decimalPrecision: 10,
-    useThousandsSeparator: false,
-    scriptEnabled: true,
-  });
 
   let serviceStore = null;
   let logId = 0;
+  let functionLoadId = 0;
 
-  function createSnapshot() {
-    return JSON.stringify({
-      code: code.value,
-      decimalPrecision: Number(settings.decimalPrecision),
-      useThousandsSeparator: !!settings.useThousandsSeparator,
-      scriptEnabled: !!settings.scriptEnabled,
-    });
-  }
-
-  const hasUnsavedChanges = computed(() => savedSnapshot.value !== createSnapshot());
+  const code = computed(() => getCode(activeLanguage.value));
+  const hasLoadedSettings = computed(() => savedSettings.value !== null);
+  const activeCheck = computed(() => {
+    const check = checks[activeLanguage.value];
+    return check?.source === code.value ? check : null;
+  });
+  const hasUnsavedChanges = computed(() => savedSettings.value !== null
+    && Object.keys(defaults).some((key) => settings[key] !== savedSettings.value[key]));
+  const hasConflict = computed(() => saveConflict.value
+    || (revision.value !== null && latestRevision.value !== null && latestRevision.value > revision.value));
   const isBusy = computed(() => (
-    isLoading.value || isCompiling.value || isApplying.value || isCalculating.value
+    isLoading.value || isChecking.value || isApplying.value || isCalculating.value
   ));
 
   function bindService(service) {
@@ -51,36 +87,98 @@ export const useExpressionStore = defineStore('expression', () => {
     return serviceStore.Methods;
   }
 
+  function rememberSaved(next, nextRevision) {
+    savedSettings.value = next;
+    revision.value = nextRevision;
+    saveConflict.value = false;
+    needsApplyRetry.value = false;
+  }
+
+  function reportError(title, error) {
+    const message = error?.message ?? String(error);
+    addLog('error', message);
+    toast.error(title, { description: message });
+    return message;
+  }
+
   async function loadInitialData() {
     isLoading.value = true;
+    loadError.value = '';
     try {
       const methods = requireMethods();
-      const [savedCode, loadedSettings, referenceScript] = await Promise.all([
-        methods.GetSavedScript(),
-        methods.GetSettings(),
+      const [payload, javaScriptReference, luaReference] = await Promise.all([
+        methods.GetWorkbenchSettings(),
         methods.GetBuiltInScript(),
+        methods.GetLuaReference(),
       ]);
-
-      code.value = savedCode || '';
-      builtInScript.value = referenceScript || '';
-      settings.decimalPrecision = pick(loadedSettings, 'decimalPrecision', 'DecimalPrecision') ?? 10;
-      settings.useThousandsSeparator = !!pick(
-        loadedSettings,
-        'useThousandsSeparator',
-        'UseThousandsSeparator',
-      );
-      settings.scriptEnabled = !!pick(loadedSettings, 'scriptEnabled', 'ScriptEnabled');
-      savedSnapshot.value = createSnapshot();
+      const next = readSettings(payload);
+      Object.assign(settings, next);
+      rememberSaved(next, readRevision(payload));
+      activeLanguage.value = next.javaScriptEnabled && next.scriptContent.trim()
+        ? 'javascript'
+        : 'lua';
+      references.javascript = javaScriptReference || '';
+      references.lua = luaReference || '';
+      void refreshFunctions();
     } catch (error) {
-      addLog('error', `加载设置失败：${error?.message ?? String(error)}`);
-      toast.error('加载设置失败', { description: error?.message ?? String(error) });
+      loadError.value = reportError('加载配置失败', error);
     } finally {
       isLoading.value = false;
     }
   }
 
-  function setCode(value) {
-    code.value = value || '';
+  function noticeConfigurationChanged(payload) {
+    const nextRevision = readRevision(payload);
+    if (nextRevision !== null && (latestRevision.value === null || nextRevision > latestRevision.value)) {
+      latestRevision.value = nextRevision;
+    }
+  }
+
+  async function reloadSettings() {
+    if (isBusy.value) return;
+    isLoading.value = true;
+    try {
+      const payload = await requireMethods().GetWorkbenchSettings();
+      const next = readSettings(payload);
+      const previous = savedSettings.value;
+      for (const key of Object.keys(defaults)) {
+        if (settings[key] === previous[key]) settings[key] = next[key];
+      }
+      rememberSaved(next, readRevision(payload));
+      toast.success(hasUnsavedChanges.value ? '已加载新版本并保留本地修改' : '已加载新版本');
+      void refreshFunctions();
+    } catch (error) {
+      reportError('加载新版本失败', error);
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  function setCode(language, value) {
+    settings[sourceFields[language]] = value || '';
+  }
+
+  function getCode(language) {
+    return settings[sourceFields[language]];
+  }
+
+  async function refreshFunctions() {
+    const loadId = ++functionLoadId;
+    isLoadingFunctions.value = true;
+    functionsError.value = '';
+    try {
+      const functions = await requireMethods().ListFunctions();
+      if (loadId !== functionLoadId) return;
+      appliedFunctions.value = functions.map((item) => ({
+        name: pick(item, 'name', 'Name'),
+        source: pick(item, 'source', 'Source'),
+        isEffective: !!pick(item, 'isEffective', 'IsEffective'),
+      }));
+    } catch (error) {
+      if (loadId === functionLoadId) functionsError.value = error?.message ?? String(error);
+    } finally {
+      if (loadId === functionLoadId) isLoadingFunctions.value = false;
+    }
   }
 
   function addLog(level, message, timestamp = null) {
@@ -105,97 +203,137 @@ export const useExpressionStore = defineStore('expression', () => {
     logs.value = [];
   }
 
-  async function compileScript() {
-    if (isCompiling.value) return null;
-    isCompiling.value = true;
+  async function checkScript() {
+    if (isBusy.value) return;
+    const language = activeLanguage.value;
+    const source = code.value;
+    isChecking.value = true;
     try {
-      const result = await requireMethods().CompileScript(code.value);
-      availableFunctions.value = pick(result, 'functions', 'Functions') ?? [];
-      if (pick(result, 'success', 'Success')) {
-        toast.success(pick(result, 'message', 'Message') || '脚本编译成功');
-      } else {
-        toast.error('编译失败', { description: pick(result, 'message', 'Message') || '脚本编译失败' });
-      }
-      return result;
+      const result = await requireMethods().CheckScript(language, source);
+      const success = !!pick(result, 'success', 'Success');
+      const message = pick(result, 'message', 'Message') || (success ? '脚本检查通过' : '脚本检查失败');
+      checks[language] = {
+        source,
+        success,
+        message,
+        functions: pick(result, 'functions', 'Functions') ?? [],
+        line: pick(result, 'line', 'Line'),
+        column: pick(result, 'column', 'Column'),
+      };
+
+      const output = pick(result, 'output', 'Output');
+      if (output) addLog('info', output);
+      if (success) toast.success(message);
+      else toast.error('脚本检查失败', { description: message });
     } catch (error) {
-      addLog('error', error?.message ?? String(error));
-      toast.error('编译失败', { description: error?.message ?? String(error) });
-      return null;
+      const message = reportError('脚本检查失败', error);
+      checks[language] = { source, success: false, message, functions: [] };
     } finally {
-      isCompiling.value = false;
+      isChecking.value = false;
     }
   }
 
-  async function applyScript() {
-    if (isApplying.value) return null;
+  async function applySettings() {
+    if (isBusy.value || hasConflict.value || (!hasUnsavedChanges.value && !needsApplyRetry.value)) return;
+    const submitted = { ...settings };
     isApplying.value = true;
     try {
-      const result = await requireMethods().ApplyScript(
-        code.value,
-        Number(settings.decimalPrecision),
-        !!settings.useThousandsSeparator,
-        !!settings.scriptEnabled,
+      const result = await requireMethods().ApplyWorkbenchSettings(
+        submitted.scriptContent,
+        submitted.luaScriptContent,
+        submitted.decimalPrecision,
+        submitted.useThousandsSeparator,
+        submitted.scriptEnabled,
+        submitted.javaScriptEnabled,
+        submitted.luaScriptEnabled,
+        revision.value,
       );
-      if (pick(result, 'success', 'Success')) {
-        savedSnapshot.value = createSnapshot();
-        toast.success(pick(result, 'message', 'Message') || '设置已保存');
-        addLog('info', '脚本和设置已应用');
-      } else {
-        toast.error('应用失败', { description: pick(result, 'message', 'Message') || '设置保存失败' });
+      const saved = !!pick(result, 'saved', 'Saved');
+      const success = !!pick(result, 'success', 'Success');
+      const message = pick(result, 'message', 'Message') || (success ? '配置已保存' : '配置保存失败');
+      if (saved) {
+        const nextRevision = readRevision(result);
+        if (nextRevision === null) throw new Error('未读到保存后的配置版本');
+        rememberSaved(submitted, nextRevision);
+        needsApplyRetry.value = !success;
+        void refreshFunctions();
       }
-      return result;
+      if (pick(result, 'conflict', 'Conflict')) {
+        saveConflict.value = true;
+        noticeConfigurationChanged(result);
+      }
+      if (success) toast.success(message);
+      else if (saved) toast.warning(message);
+      else toast.error('应用失败', { description: message });
     } catch (error) {
-      addLog('error', error?.message ?? String(error));
-      toast.error('应用失败', { description: error?.message ?? String(error) });
-      return null;
+      reportError('应用失败', error);
     } finally {
       isApplying.value = false;
     }
   }
 
-  async function calculateExpression(expression) {
-    const source = expression?.trim();
-    if (!source || isCalculating.value) return null;
+  async function testScript(expression) {
+    const input = expression?.trim();
+    if (!input || isBusy.value) return;
+    const language = activeLanguage.value;
+    const source = code.value;
     isCalculating.value = true;
     try {
-      const result = await requireMethods().Calculate(source);
-      testResult.value = {
-        expression: source,
+      const result = await requireMethods().TestScript(
+        language,
+        source,
+        input,
+        settings.decimalPrecision,
+        settings.useThousandsSeparator,
+      );
+      tests[language] = {
+        source,
+        expression: input,
         success: !!pick(result, 'success', 'Success'),
         result: pick(result, 'result', 'Result') || '',
         error: pick(result, 'error', 'Error') || '',
       };
-      return result;
     } catch (error) {
       const message = error?.message ?? String(error);
-      testResult.value = { expression: source, success: false, result: '', error: message };
+      tests[language] = { source, expression: input, success: false, result: '', error: message };
       addLog('error', message);
-      return null;
     } finally {
       isCalculating.value = false;
     }
   }
 
   return {
-    code,
-    builtInScript,
-    availableFunctions,
-    logs,
-    testResult,
     settings,
+    activeLanguage,
+    code,
+    references,
+    activeCheck,
+    hasLoadedSettings,
+    tests,
+    appliedFunctions,
+    logs,
+    loadError,
+    functionsError,
     isLoading,
-    isCompiling,
+    isLoadingFunctions,
+    isChecking,
     isApplying,
     isCalculating,
     hasUnsavedChanges,
+    hasConflict,
+    needsApplyRetry,
     isBusy,
     bindService,
     loadInitialData,
+    noticeConfigurationChanged,
+    reloadSettings,
+    getCode,
     setCode,
+    refreshFunctions,
     addBridgeLog,
     clearLogs,
-    compileScript,
-    applyScript,
-    calculateExpression,
+    checkScript,
+    applySettings,
+    testScript,
   };
 });

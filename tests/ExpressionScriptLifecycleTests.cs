@@ -29,6 +29,9 @@ public sealed class ExpressionScriptLifecycleTests : IDisposable
         store.Update(s => s with { DecimalPrecision = 28 });
         await lifecycle.WaitForPendingReloadAsync();
         Assert.Equal(2, engine.Scripts.Count);
+        store.Update(s => s with { LuaScriptContent = "return {}", LuaScriptEnabled = false });
+        await lifecycle.WaitForPendingReloadAsync();
+        Assert.Equal(2, engine.Scripts.Count);
         store.Update(s => s with { ScriptEnabled = false, ScriptContent = "disabled script" });
         await lifecycle.WaitForPendingReloadAsync();
         Assert.Equal(2, engine.Scripts.Count);
@@ -194,7 +197,7 @@ public sealed class ExpressionScriptLifecycleTests : IDisposable
     }
 
     private static ExpressionSettingsStore Store(Action<ExpressionSettingsSnapshot>? save = null) =>
-        new(() => new(), save ?? (_ => { }));
+        new(() => new() { JavaScriptEnabled = true }, save ?? (_ => { }));
     private ExpressionScriptLifecycle Lifecycle(IScriptEngine engine, ExpressionSettingsStore store) =>
         new(engine, () => store, logger);
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);

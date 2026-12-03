@@ -8,9 +8,11 @@
     xmlns:expression="using:Expression"
     xmlns:webview2="clr-namespace:MioKit.Webview2;assembly=MioKit.Webview2"
     xmlns:shad="https://github.com/tiny-isle/Ti.Avalonia.Shadcn"
-    Height="750"
-    Width="1000"
-    Title="表达式脚本工作台"
+    Height="810"
+    Width="1240"
+    MinHeight="600"
+    MinWidth="820"
+    Title="表达式工作台"
     x:Class="Expression.Views.PluginWebView">
     <i:Interaction.Behaviors>
         <behaviors:PluginWindowBehavior Type="{x:Static expression:ExpressionConst.PluginId}" />

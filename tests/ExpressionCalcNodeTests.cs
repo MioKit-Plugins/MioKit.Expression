@@ -52,9 +52,11 @@ public sealed class ExpressionCalcNodeTests : IDisposable
     {
         var plugin = new ExpressionPlugin();
         var factory = new TestEngineFactory(logger);
-        var lifecycle = new ExpressionScriptLifecycle(factory.GetSearchEngine(),
-            () => new ExpressionSettingsStore(() => new(), _ => { }), logger);
-        using var service = new ExpressionJsService(factory, plugin, lifecycle, logger);
+        var store = new ExpressionSettingsStore(() => new(), _ => { });
+        var lifecycle = new ExpressionScriptLifecycle(factory.GetSearchEngine(), () => store, logger);
+        var lua = new LuaExpressionRuntime(new TestLuaScriptService((_, _) => throw new NotSupportedException()));
+        var workbench = new ExpressionWorkbenchService(evaluator, lua, factory, lifecycle, () => store);
+        using var service = new ExpressionJsService(workbench, plugin, logger);
         var changed = new List<string?>();
         service.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
         var node = CreateNode(globalEnabled: () => plugin.GetAllowCalculateWithoutAttach() == true);

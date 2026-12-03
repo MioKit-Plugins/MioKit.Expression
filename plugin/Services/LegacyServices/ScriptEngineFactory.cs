@@ -11,7 +11,7 @@ namespace Expression.Services;
 public class ScriptEngineFactory : IScriptEngineFactory, IDisposable
 {
     private readonly ILogger _logger;
-    private readonly V8Runtime _runtime;
+    private readonly Lazy<V8Runtime> _runtime;
     private readonly object _lock = new();
     
     private ScriptEngine? _searchEngine;
@@ -26,7 +26,7 @@ public class ScriptEngineFactory : IScriptEngineFactory, IDisposable
     /// 创建脚本引擎工厂
     /// </summary>
     /// <param name="runtime">V8运行时（通过DI注入）</param>
-    public ScriptEngineFactory(V8Runtime runtime, ExpressionPlugin plugin)
+    public ScriptEngineFactory(Lazy<V8Runtime> runtime, ExpressionPlugin plugin)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         _logger = plugin.Context.Logger.ForContext<ScriptEngineFactory>();

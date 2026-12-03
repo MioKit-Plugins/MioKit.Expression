@@ -98,7 +98,7 @@ public sealed class ExpressionScriptLifecycle : IPluginLifecycleComponent
 
     private void OnSettingChanged(object? sender, SettingChangedEventArgs e)
     {
-        if (!e.ScriptChanged) return;
+        if (!e.JavaScriptChanged) return;
         lock (sync)
         {
             // Notifications are emitted outside the settings lock. Reject an
@@ -122,10 +122,10 @@ public sealed class ExpressionScriptLifecycle : IPluginLifecycleComponent
             token.ThrowIfCancellationRequested();
             try
             {
-                if (!settings.ScriptEnabled)
+                if (!settings.ScriptEnabled || !settings.JavaScriptEnabled)
                 {
                     await engine.StopAsync().ConfigureAwait(false);
-                    logger.Information("Expression script feature is disabled");
+                    logger.Information("Expression JavaScript is disabled");
                     return true;
                 }
 

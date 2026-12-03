@@ -19,13 +19,17 @@ public class ExpressionRegister : RegisterBase<ExpressionRegister>
         builder.RegisterType<ParameterResolver>().As<IParameterResolver>().SingleInstance();
         builder.RegisterType<ExpressionParser>().As<IExpressionParser>().SingleInstance();
         builder.RegisterType<ScriptEngineFactory>().As<IScriptEngineFactory>().SingleInstance();
+        builder.RegisterType<LuaExpressionRuntime>().SingleInstance();
         builder.RegisterType<SearchExpressionEvaluator>().AsSelf().SingleInstance();
+        builder.RegisterType<ExpressionWorkbenchService>().SingleInstance();
+        builder.RegisterType<ExpressionMcpToolContributor>().As<IMcpToolContributor>();
         builder.RegisterType<ExpressionCalcScope>().AsSelf().InstancePerDependency();
         builder.RegisterType<ExpressionCalcNode>().AsSelf().InstancePerDependency();
         builder.RegisterType<ExpressionScriptLifecycle>()
             .AsSelf()
             .As<IPluginLifecycleComponent>()
             .SingleInstance();
+        builder.RegisterType<ExpressionLuaModule>().As<IPluginLifecycleComponent>().SingleInstance();
 
         services.AddSingleton<ExpressionJsService>();
         services.AddSingleton<HotKeyCaptureJsService>();

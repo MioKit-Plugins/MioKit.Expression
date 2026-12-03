@@ -16,7 +16,7 @@ public class ScriptEngine : Interfaces.IScriptEngine
 {
     private readonly ILogger _logger;
     private readonly object _lock = new();
-    private readonly V8Runtime _runtime;
+    private readonly Lazy<V8Runtime> _runtime;
     private readonly string _engineId;
 
     private V8ScriptEngine? _engine;
@@ -42,7 +42,7 @@ public class ScriptEngine : Interfaces.IScriptEngine
     /// </summary>
     /// <param name="runtime">V8运行时</param>
     /// <param name="engineId">引擎唯一标识</param>
-    public ScriptEngine(V8Runtime runtime, string engineId, ILogger logger)
+    public ScriptEngine(Lazy<V8Runtime> runtime, string engineId, ILogger logger)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         _engineId = engineId ?? throw new ArgumentNullException(nameof(engineId));
@@ -168,7 +168,7 @@ public class ScriptEngine : Interfaces.IScriptEngine
                 DisposeEngine();
 
                 // 创建新引擎（使用唯一名称确保隔离）
-                _engine = _runtime.CreateScriptEngine(_engineId, _flags);
+                _engine = _runtime.Value.CreateScriptEngine(_engineId, _flags);
                 _engine.Execute("globalThis.window = globalThis;");
 
                 // Hook console 方法

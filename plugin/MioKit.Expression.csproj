@@ -13,9 +13,9 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="MioKit.Extensions" Version="1.3.0"/>
-        <PackageReference Include="MioKit.Webview2" Version="1.3.0"/>
-        <PackageReference Include="MioKit.SourceGenerate" Version="1.3.0">
+        <PackageReference Include="MioKit.Extensions" Version="1.3.2-beta.1"/>
+        <PackageReference Include="MioKit.Webview2" Version="1.3.2-beta.1"/>
+        <PackageReference Include="MioKit.SourceGenerate" Version="1.3.2-beta.1">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
@@ -53,6 +53,7 @@
         </None>
         <None Remove="Assets\systemFunc.js"/>
         <EmbeddedResource Include="Assets\systemFunc.js"/>
+        <EmbeddedResource Include="Assets\expression.lua"/>
         <Content Include="ui\dist\**\*" Condition="Exists('ui\dist')">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
             <Pack>true</Pack>

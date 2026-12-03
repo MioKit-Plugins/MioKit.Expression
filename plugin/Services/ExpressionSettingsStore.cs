@@ -28,12 +28,15 @@ internal sealed class ExpressionSettingsStore
         lock (sync) return (current ??= load(), revision);
     }
 
-    public SettingChangedEventArgs? Update(Func<ExpressionSettingsSnapshot, ExpressionSettingsSnapshot> update)
+    public SettingChangedEventArgs? Update(
+        Func<ExpressionSettingsSnapshot, ExpressionSettingsSnapshot> update, long? expectedRevision = null)
     {
         SettingChangedEventArgs change;
         lock (sync)
         {
             var oldValue = current ??= load();
+            if (expectedRevision.HasValue && expectedRevision.Value != revision)
+                throw new ExpressionSettingsConflictException(revision);
             var newValue = update(oldValue);
             Validate(newValue);
             if (oldValue == newValue) return null;
@@ -48,22 +51,28 @@ internal sealed class ExpressionSettingsStore
         return change;
     }
 
-    private static void Validate(ExpressionSettingsSnapshot value)
+    internal static void Validate(ExpressionSettingsSnapshot value)
     {
         var precision = ExpressionSettings.ValidateDecimalPrecision(value.DecimalPrecision);
         if (!precision.IsValid) throw new ArgumentOutOfRangeException(nameof(value.DecimalPrecision), precision.ErrorMessage);
         var script = ExpressionSettings.ValidateScriptContent(value.ScriptContent);
         if (!script.IsValid) throw new ArgumentException(script.ErrorMessage, nameof(value.ScriptContent));
         ArgumentNullException.ThrowIfNull(value.ScriptContent);
+        ArgumentNullException.ThrowIfNull(value.LuaScriptContent);
+        ArgumentNullException.ThrowIfNull(value.LuaScriptFunctions);
     }
 
     private static ExpressionSettingsSnapshot Load(string path, Action<Exception>? logWarning)
     {
         try
         {
-            var value = File.Exists(path)
-                ? JsonSerializer.Deserialize<ExpressionSettingsSnapshot>(File.ReadAllText(path)) ?? new()
-                : new();
+            if (!File.Exists(path)) return new();
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            var value = root.Deserialize<ExpressionSettingsSnapshot>();
+            if (value is null) return new();
+            if (!root.TryGetProperty(nameof(ExpressionSettingsSnapshot.JavaScriptEnabled), out _))
+                value = value with { JavaScriptEnabled = true };
             Validate(value);
             return value;
         }
@@ -88,4 +97,10 @@ internal sealed class ExpressionSettingsStore
             if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
         }
     }
+}
+
+internal sealed class ExpressionSettingsConflictException(long revision)
+    : InvalidOperationException("配置已更新，请加载最新版本后重试。")
+{
+    public long Revision { get; } = revision;
 }

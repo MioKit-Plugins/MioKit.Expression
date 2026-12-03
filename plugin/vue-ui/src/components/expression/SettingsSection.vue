@@ -4,7 +4,7 @@ import { useExpressionStore } from '@/store/useExpressionStore';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { NumberField, NumberFieldContent, NumberFieldDecrement, NumberFieldIncrement, NumberFieldInput } from '@/components/ui/number-field';
-import { BracesIcon, CalculatorIcon, HashIcon, ListFilterIcon } from 'lucide-vue-next';
+import { TriangleAlertIcon } from 'lucide-vue-next';
 
 const props = defineProps({ service: { type: Object, required: true } });
 const store = useExpressionStore();
@@ -22,87 +22,135 @@ const decimalPrecision = computed({
   },
 });
 
-const settingItems = [
+const settingGroups = [
   {
-    key: 'global',
-    title: '全局搜索直接计算',
-    description: '开启后输入表达式直接计算，空框可计算剪贴板算式。',
-    icon: CalculatorIcon,
+    key: 'search',
+    title: '搜索',
+    items: [
+      {
+        key: 'global',
+        title: '全局搜索直接计算',
+        description: '输入表达式即可计算。搜索框为空时，可计算剪贴板中的算式。',
+      },
+    ],
   },
   {
-    key: 'script',
-    title: '自定义脚本',
-    description: '计算表达式时加载 window.expression 中的函数。',
-    icon: BracesIcon,
+    key: 'scripts',
+    title: '脚本',
+    items: [
+      {
+        key: 'scriptEnabled',
+        title: '脚本函数',
+        description: '控制计算表达式时是否调用脚本函数。',
+      },
+      {
+        key: 'luaScriptEnabled',
+        title: 'Lua 脚本',
+        description: '启用自定义 Lua 函数。同名自定义函数优先使用 Lua。',
+      },
+      {
+        key: 'javaScriptEnabled',
+        title: 'JavaScript 脚本',
+        description: '后续版本将停用，请尽快迁移到 Lua。MCP 不提供 JavaScript 源码或配置管理。',
+        warning: true,
+      },
+    ],
   },
   {
-    key: 'separator',
-    title: '千分位分隔符',
-    description: '将 1000000 显示为 1,000,000。',
-    icon: ListFilterIcon,
+    key: 'format',
+    title: '结果格式',
+    items: [
+      {
+        key: 'useThousandsSeparator',
+        title: '千分位分隔符',
+        description: '将 1000000 显示为 1,000,000。',
+      },
+    ],
   },
 ];
 </script>
 
 <template>
-  <div class="space-y-4 p-4">
+  <div class="min-w-0 space-y-5 p-4">
     <section
-      v-for="item in settingItems"
-      :key="item.key"
-      class="flex items-center gap-3 rounded-xl border bg-background/70 p-3 shadow-xs transition-colors hover:border-primary/20"
+      v-for="group in settingGroups"
+      :key="group.key"
+      :aria-labelledby="`settings-heading-${group.key}`"
+      class="space-y-2"
     >
-      <div class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-        <component :is="item.icon" class="size-4" />
-      </div>
-      <div class="min-w-0 flex-1">
-        <Label :for="`setting-${item.key}`" class="text-sm font-medium">{{ item.title }}</Label>
-        <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">{{ item.description }}</p>
-      </div>
-      <Switch
-        v-if="item.key === 'global'"
-        :id="`setting-${item.key}`"
-        v-model="globalCalculateEnabled"
-        :disabled="service._loading || !!service._error"
-      />
-      <Switch
-        v-else-if="item.key === 'script'"
-        :id="`setting-${item.key}`"
-        v-model="store.settings.scriptEnabled"
-      />
-      <Switch
-        v-else
-        :id="`setting-${item.key}`"
-        v-model="store.settings.useThousandsSeparator"
-      />
-    </section>
+      <h3 :id="`settings-heading-${group.key}`" class="text-sm font-semibold">{{ group.title }}</h3>
+      <div class="divide-y rounded-lg border bg-background">
+        <div v-for="item in group.items" :key="item.key" class="px-3.5 py-3">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <Label :for="`setting-${item.key}`" class="cursor-pointer text-sm font-medium leading-snug">
+                {{ item.title }}
+              </Label>
+              <p v-if="!item.warning" :id="`setting-${item.key}-description`" class="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {{ item.description }}
+              </p>
+            </div>
+            <Switch
+              v-if="item.key === 'global'"
+              :id="`setting-${item.key}`"
+              v-model="globalCalculateEnabled"
+              :aria-describedby="`setting-${item.key}-description`"
+              :disabled="service._loading || !!service._error"
+              class="mt-0.5"
+            />
+            <Switch
+              v-else
+              :id="`setting-${item.key}`"
+              v-model="store.settings[item.key]"
+              :aria-describedby="`setting-${item.key}-description`"
+              :disabled="store.isApplying"
+              class="mt-0.5"
+            />
+          </div>
+          <p
+            v-if="item.warning"
+            :id="`setting-${item.key}-description`"
+            class="mt-2 flex items-start gap-2 rounded-md bg-warning/10 px-2.5 py-2 text-xs leading-relaxed"
+          >
+            <TriangleAlertIcon aria-hidden="true" class="mt-0.5 size-3.5 shrink-0 text-warning" />
+            <span>{{ item.description }}</span>
+          </p>
+        </div>
 
-    <section class="rounded-xl border bg-background/70 p-3 shadow-xs transition-colors hover:border-primary/20">
-      <div class="mb-3 flex items-start gap-3">
-        <div class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-          <HashIcon class="size-4" />
-        </div>
-        <div>
-          <Label for="decimal-precision" class="text-sm font-medium">小数精度</Label>
-          <p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">小数最多保留 28 位，0 表示舍入到整数；浮点结果按自身精度显示。</p>
+        <div v-if="group.key === 'format'" class="px-3.5 py-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <Label for="decimal-precision" class="text-sm font-medium">小数精度</Label>
+            <NumberField
+              id="decimal-precision"
+              v-model="decimalPrecision"
+              :min="0"
+              :max="28"
+              :step="1"
+              :disabled="store.isApplying"
+              class="w-28"
+            >
+              <NumberFieldContent class="bg-card">
+                <NumberFieldDecrement aria-label="减少小数位数" />
+                <NumberFieldInput aria-describedby="decimal-precision-description" class="h-9 tabular-nums" />
+                <NumberFieldIncrement aria-label="增加小数位数" />
+              </NumberFieldContent>
+            </NumberField>
+          </div>
+          <p id="decimal-precision-description" class="mt-1 text-xs leading-relaxed text-muted-foreground">
+            小数最多保留 28 位，0 表示舍入到整数。浮点结果按自身精度显示。
+          </p>
         </div>
       </div>
-      <NumberField id="decimal-precision" v-model="decimalPrecision" :min="0" :max="28" :step="1">
-        <NumberFieldContent class="bg-card">
-          <NumberFieldDecrement />
-          <NumberFieldInput />
-          <NumberFieldIncrement />
-        </NumberFieldContent>
-      </NumberField>
     </section>
 
     <div
-      class="flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-xs"
-      :class="store.hasUnsavedChanges
-        ? 'border-warning/30 bg-warning/10 text-amber-800 dark:text-amber-200'
-        : 'border-border bg-muted/40 text-muted-foreground'"
+      v-if="store.hasUnsavedChanges || store.hasConflict"
+      role="status"
+      class="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2.5 text-xs leading-relaxed"
     >
-      <span class="mt-1 size-1.5 shrink-0 rounded-full" :class="store.hasUnsavedChanges ? 'bg-warning' : 'bg-emerald-500'" />
-      {{ store.hasUnsavedChanges ? '设置已修改，点击顶部“应用更改”保存。' : '所有设置均已同步。' }}
+      <TriangleAlertIcon aria-hidden="true" class="mt-0.5 size-3.5 shrink-0 text-warning" />
+      <span v-if="store.hasConflict">加载最新配置后可以应用更改。</span>
+      <span v-else>有未保存的更改，点击顶部「应用更改」保存。</span>
     </div>
   </div>
 </template>

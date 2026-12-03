@@ -93,7 +93,8 @@ public sealed class ExpressionCalcNode : MioObject, ISearchableFeature, IInvokeF
                 return ValueTask.CompletedTask;
             }
 
-            if (!expressionEvaluator.CanExecute(expression))
+            var functions = expressionEvaluator.GetFunctions();
+            if (!expressionEvaluator.CanExecute(expression, functions))
             {
                 GetLogger().Debug("Expression cannot execute: {Expression}", expression);
                 return ValueTask.CompletedTask;
@@ -107,7 +108,7 @@ public sealed class ExpressionCalcNode : MioObject, ISearchableFeature, IInvokeF
                 : new() { [ParameterResolver.ClipboardParamName] = clipboardArgs };
             var calculation = new ExpressionCalcContext(
                 expression, clipboardArgs,
-                () => expressionEvaluator.EvaluateAsync(expression, parameters),
+                () => expressionEvaluator.EvaluateAsync(expression, parameters, functions, CancellationToken.None),
                 formatResult ?? ExpressionSettings.FormatResult);
 
             writeOnlyResultList.Add(new SearchResult(request, this)
