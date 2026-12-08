@@ -8,8 +8,8 @@
     xmlns:expression="using:Expression"
     xmlns:webview2="clr-namespace:MioKit.Webview2;assembly=MioKit.Webview2"
     xmlns:shad="https://github.com/tiny-isle/Ti.Avalonia.Shadcn"
-    Height="810"
-    Width="1240"
+    Height="880"
+    Width="1360"
     MinHeight="600"
     MinWidth="820"
     Title="表达式工作台"
@@ -17,5 +17,24 @@
     <i:Interaction.Behaviors>
         <behaviors:PluginWindowBehavior Type="{x:Static expression:ExpressionConst.PluginId}" />
     </i:Interaction.Behaviors>
-    <webview2:MioWebview2 x:Name="WebView" />
+    <Grid>
+        <webview2:MioWebview2 x:Name="WebView" />
+        <StackPanel x:Name="StartupErrorPanel"
+                    IsVisible="False"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Margin="24"
+                    MaxWidth="560"
+                    Spacing="8">
+            <TextBlock Text="表达式工作台加载失败"
+                       FontSize="18"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource ShadForegroundBrush}" />
+            <TextBlock x:Name="StartupErrorMessage"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource ShadMutedForegroundBrush}" />
+            <TextBlock Text="请关闭窗口后重新打开。"
+                       Foreground="{DynamicResource ShadMutedForegroundBrush}" />
+        </StackPanel>
+    </Grid>
 </shad:ShadWindow>

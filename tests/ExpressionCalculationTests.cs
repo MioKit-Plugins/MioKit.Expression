@@ -1,12 +1,43 @@
 using System.Threading.Channels;
 using Expression.Models;
 using Expression.Services;
+using Serilog;
 using Xunit;
 
 namespace Expression.Tests;
 
 public sealed class ExpressionCalculationTests
 {
+    [Theory]
+    [InlineData("10% + 0.2", 0.3)]
+    [InlineData("10% - 2", -1.9)]
+    [InlineData("1e2%", 1)]
+    [InlineData("5e-1%", 0.005)]
+    [InlineData("10 % 3", 1)]
+    [InlineData("10 % (2+1)", 1)]
+    [InlineData("10 % abs(-3)", 1)]
+    [InlineData("10 % [divisor]", 1)]
+    public async Task PercentageLiteralsAndModuloUseTheSameParsingInSearchAndEvaluation(
+        string expression, double expected)
+    {
+        using var logger = new LoggerConfiguration().CreateLogger();
+        using var evaluator = new ExpressionEvaluator(null, ownsScriptEngine: false, logger);
+        Assert.True(evaluator.CanExecute(expression));
+        var result = await evaluator.EvaluateAsync(expression, new Dictionary<string, object?> { ["divisor"] = 3 });
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal((decimal)expected, Convert.ToDecimal(result.Value));
+    }
+
+    [Fact]
+    public async Task PercentageTextRemainsLiteral()
+    {
+        using var logger = new LoggerConfiguration().CreateLogger();
+        using var evaluator = new ExpressionEvaluator(null, ownsScriptEngine: false, logger);
+        var result = await evaluator.EvaluateAsync("'value: 1e2%'");
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal("value: 1e2%", result.Value);
+    }
+
     [Fact]
     public async Task PreviewAndCopyShareOneCalculationAndCancelOnlyTheirOwnWait()
     {

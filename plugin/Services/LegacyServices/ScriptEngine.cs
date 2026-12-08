@@ -103,23 +103,17 @@ public class ScriptEngine : Interfaces.IScriptEngine
     /// <inheritdoc />
     public object? Invoke(string functionName, params object?[] args)
     {
-        if (!CanInvoke(functionName))
-        {
-            _logger.Warning("[{EngineId}] Cannot invoke function '{FunctionName}': engine not ready or function not found",
-                _engineId, functionName);
-            return null;
-        }
-
         try
         {
             lock (_lock)
             {
-                if (_engine == null) return null;
+                if (_engine is not { } engine || !CanInvoke(functionName))
+                    throw new InvalidOperationException($"JavaScript 函数 {functionName} 当前不可用");
 
                 // 预处理参数：将 decimal 转为 double 避免精度问题
                 var processedArgs = args.Select(ConvertArgument).ToArray();
                 var serializedArgs = JsonSerializer.Serialize(processedArgs);
-                var result = _engine.Invoke("__invoke", functionName, serializedArgs);
+                var result = engine.Invoke("__invoke", functionName, serializedArgs);
 
                 // 处理返回值
                 return ConvertResult(result);
@@ -127,16 +121,32 @@ public class ScriptEngine : Interfaces.IScriptEngine
         }
         catch (Exception e)
         {
-            _logger.Error(e, "[{EngineId}] Failed to invoke function '{FunctionName}'", _engineId, functionName);
-            OnError($"调用函数 '{functionName}' 失败: {e.Message}", e, functionName);
-            return null;
+            ReportInvocationError(functionName, e);
+            throw;
         }
     }
 
     /// <inheritdoc />
     public async Task<object?> InvokeAsync(string functionName, params object?[] args)
     {
-        return await Task.Run(() => Invoke(functionName, args));
+        var result = await Task.Run(() => Invoke(functionName, args)).ConfigureAwait(false);
+        if (result is not Task<object?> promise) return result;
+
+        try
+        {
+            return ConvertResult(await promise.ConfigureAwait(false));
+        }
+        catch (Exception e)
+        {
+            ReportInvocationError(functionName, e);
+            throw;
+        }
+    }
+
+    private void ReportInvocationError(string functionName, Exception error)
+    {
+        _logger.Error(error, "[{EngineId}] Failed to invoke function '{FunctionName}'", _engineId, functionName);
+        OnError($"调用函数 '{functionName}' 失败: {error.Message}", error, functionName);
     }
 
     /// <inheritdoc />

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text.RegularExpressions;
 using Expression.Interfaces;
 using Expression.Models;
@@ -13,7 +12,14 @@ public class ExpressionEvaluator : IDisposable
     private static readonly Regex PureNumberRegex = new(
         @"^\s*[+-]?\d+(\.\d+)?([eE][+-]?\d+)?\s*$", RegexOptions.Compiled);
     private static readonly Regex PercentRegex = new(
-        """'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|(\d+(?:\.\d+)?)\s*%(?!\s*\d)""", RegexOptions.Compiled);
+        """
+        '(?:\\.|[^'\\])*' | "(?:\\.|[^"\\])*" | \[[^\]]*\] | \{[^}]*\} | \#[^\#]*\#
+        | (?<![\w.]) (?<number> (?:\d+(?:\.\d*)?|\.\d+) (?:[eE][+-]?\d+)? ) \s*%
+        """,
+        RegexOptions.Compiled | RegexOptions.IgnorePatternWhitespace);
+    private static readonly Regex ModuloOperandRegex = new(
+        """\G\s*(?:[\d.(\[\{'"#]|(?!(?:and|or|xor|in|like|not)\b)[\p{L}_])""",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly HashSet<string> BuiltInFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
         "abs", "acos", "asin", "atan", "ceiling", "cos", "exp", "floor",
@@ -166,9 +172,11 @@ public class ExpressionEvaluator : IDisposable
     private static string PreprocessExpression(string expression) =>
         PercentRegex.Replace(expression, match =>
         {
-            if (!match.Groups[1].Success) return match.Value;
-            var number = decimal.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-            return (number / 100m).ToString(CultureInfo.InvariantCulture);
+            var number = match.Groups["number"];
+            if (!number.Success || ModuloOperandRegex.IsMatch(expression, match.Index + match.Length))
+                return match.Value;
+            // A signed right operand can be grouped, leaving 10% - 2 as percentage subtraction.
+            return $"({number.Value}/100.0)";
         });
 
     public void Dispose()

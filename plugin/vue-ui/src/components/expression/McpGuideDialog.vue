@@ -12,8 +12,6 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 
-const open = defineModel('open', { type: Boolean, default: false });
-
 const toolGroups = [
   {
     id: 'mcp-calculation-tools',
@@ -41,8 +39,8 @@ const toolGroups = [
 </script>
 
 <template>
-  <Dialog v-model:open="open">
-    <DialogTrigger v-if="$slots.trigger" as-child>
+  <Dialog>
+    <DialogTrigger as-child>
       <slot name="trigger" />
     </DialogTrigger>
     <DialogContent class="flex max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] !max-w-[760px] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-h-[calc(100dvh-3rem)]">
@@ -51,14 +49,14 @@ const toolGroups = [
           <span aria-hidden="true" class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <PlugIcon class="size-4" />
           </span>
-          MCP 使用指南
+          AI 接入指南
         </DialogTitle>
         <DialogDescription>通过 MioKit Host MCP 计算表达式和管理工作台的 Lua 配置。</DialogDescription>
       </DialogHeader>
 
       <div
         role="region"
-        aria-label="MCP 指南内容"
+        aria-label="AI 接入指南内容"
         tabindex="0"
         class="min-h-0 space-y-3 overflow-y-auto overscroll-contain px-4 py-3 focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-6"
       >

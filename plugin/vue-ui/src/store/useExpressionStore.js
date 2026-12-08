@@ -48,11 +48,11 @@ export const useExpressionStore = defineStore('expression', () => {
   const references = reactive({ lua: '', javascript: '' });
   const checks = reactive({ lua: null, javascript: null });
   const tests = reactive({ lua: null, javascript: null });
-  const appliedFunctions = ref([]);
+  const appliedFunctions = shallowRef(null);
   const logs = ref([]);
   const loadError = ref('');
   const functionsError = ref('');
-  const isLoading = ref(true);
+  const isLoading = ref(false);
   const isLoadingFunctions = ref(false);
   const isChecking = ref(false);
   const isApplying = ref(false);
@@ -102,8 +102,8 @@ export const useExpressionStore = defineStore('expression', () => {
   }
 
   async function loadInitialData() {
+    if (isLoading.value || hasLoadedSettings.value) return;
     isLoading.value = true;
-    loadError.value = '';
     try {
       const methods = requireMethods();
       const [payload, javaScriptReference, luaReference] = await Promise.all([
@@ -119,6 +119,7 @@ export const useExpressionStore = defineStore('expression', () => {
         : 'lua';
       references.javascript = javaScriptReference || '';
       references.lua = luaReference || '';
+      loadError.value = '';
       void refreshFunctions();
     } catch (error) {
       loadError.value = reportError('加载配置失败', error);
@@ -135,7 +136,7 @@ export const useExpressionStore = defineStore('expression', () => {
   }
 
   async function reloadSettings() {
-    if (isBusy.value) return;
+    if (isBusy.value || !hasLoadedSettings.value) return;
     isLoading.value = true;
     try {
       const payload = await requireMethods().GetWorkbenchSettings();
@@ -145,10 +146,11 @@ export const useExpressionStore = defineStore('expression', () => {
         if (settings[key] === previous[key]) settings[key] = next[key];
       }
       rememberSaved(next, readRevision(payload));
+      loadError.value = '';
       toast.success(hasUnsavedChanges.value ? '已加载新版本并保留本地修改' : '已加载新版本');
       void refreshFunctions();
     } catch (error) {
-      reportError('加载新版本失败', error);
+      loadError.value = reportError('加载新版本失败', error);
     } finally {
       isLoading.value = false;
     }
@@ -165,7 +167,6 @@ export const useExpressionStore = defineStore('expression', () => {
   async function refreshFunctions() {
     const loadId = ++functionLoadId;
     isLoadingFunctions.value = true;
-    functionsError.value = '';
     try {
       const functions = await requireMethods().ListFunctions();
       if (loadId !== functionLoadId) return;
@@ -174,11 +175,17 @@ export const useExpressionStore = defineStore('expression', () => {
         source: pick(item, 'source', 'Source'),
         isEffective: !!pick(item, 'isEffective', 'IsEffective'),
       }));
+      functionsError.value = '';
     } catch (error) {
       if (loadId === functionLoadId) functionsError.value = error?.message ?? String(error);
     } finally {
       if (loadId === functionLoadId) isLoadingFunctions.value = false;
     }
+  }
+
+  function requestFunctionsRefresh() {
+    if (isLoadingFunctions.value || isLoading.value || isApplying.value) return;
+    return refreshFunctions();
   }
 
   function addLog(level, message, timestamp = null) {
@@ -329,7 +336,7 @@ export const useExpressionStore = defineStore('expression', () => {
     reloadSettings,
     getCode,
     setCode,
-    refreshFunctions,
+    requestFunctionsRefresh,
     addBridgeLog,
     clearLogs,
     checkScript,

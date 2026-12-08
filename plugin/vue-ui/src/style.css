@@ -229,14 +229,6 @@
   .expression-workbench {
     background-color: color-mix(in oklch, var(--background) 55%, var(--muted));
   }
-
-  .expression-mcp-banner {
-    background-image: linear-gradient(
-      110deg,
-      color-mix(in oklch, var(--primary) 9%, var(--card)),
-      var(--card) 80%
-    );
-  }
 }
 
 
