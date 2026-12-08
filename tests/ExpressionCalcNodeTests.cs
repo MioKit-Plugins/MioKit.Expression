@@ -109,8 +109,50 @@ public sealed class ExpressionCalcNodeTests : IDisposable
 
         await plugin.InvokeAsync(new InvokeContext());
         Assert.Equal(1, openCount);
+        Assert.Equal(1, plugin.GetUseCount());
+        Assert.True(plugin.GetLastUseTime() > DateTime.MinValue);
+
+        await plugin.InvokeAsync(InvokeContext.FromHotKey());
+        Assert.Equal(2, plugin.GetUseCount());
+
+        await plugin.InvokeAsync(InvokeContext.FromFixed());
+        await plugin.InvokeAsync(InvokeContext.FromRecentUsed());
+        Assert.Equal(2, plugin.GetUseCount());
+
         ((IPluginMainWindowFeature)plugin).OpenPluginMainWindow();
-        Assert.Equal(2, openCount);
+        Assert.Equal(5, openCount);
+    }
+
+    [Fact]
+    public async Task WorkbenchSearchMatchesAliasAndOffersHostActions()
+    {
+        var plugin = new ExpressionPlugin();
+        const string alias = "公式工作台";
+        plugin.SetAliasName([alias]);
+        var results = new ResultList();
+        var matcherProperty = typeof(SearchHelper).GetProperty("TextMatcher", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var originalMatcher = matcherProperty.GetValue(null);
+        try
+        {
+            matcherProperty.SetValue(null, new ExactTextMatcher());
+            await plugin.SearchAsync(Request(alias, clipboard: null), results, TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            matcherProperty.SetValue(null, originalMatcher);
+        }
+
+        var result = Assert.Single(results.ToList());
+        Assert.Same(plugin, result.OwnerObject);
+        Assert.Equal(alias, result.Title);
+        Assert.Equal<ISearchResultAction>(
+            [PinAction.Instance, AliasNameAction.Instance, HotKeyAction.Instance],
+            await plugin.GetActionAsync(result));
+
+        plugin.SetIsPinned(true);
+        Assert.Equal<ISearchResultAction>(
+            [CancelPinAction.Instance, AliasNameAction.Instance, HotKeyAction.Instance],
+            await plugin.GetActionAsync(result));
     }
 
     [Fact]
@@ -123,6 +165,7 @@ public sealed class ExpressionCalcNodeTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             plugin.InvokeAsync(new InvokeContext { CancellationToken = cancellation.Token }));
         Assert.False(opened);
+        Assert.Equal(0, plugin.GetUseCount());
     }
 
     [Theory]
@@ -365,6 +408,19 @@ public sealed class ExpressionCalcNodeTests : IDisposable
         public void Add(SearchResult item) => results.Add(item);
         public void AddRange(IEnumerable<SearchResult> items) => results.AddRange(items);
         public List<SearchResult> ToList() => [..results];
+    }
+
+    private sealed class ExactTextMatcher : ITextMatcher
+    {
+        public TextMatchResult Match(string text, string query, MatchOptions? options = null) =>
+            text == query ? TextMatchResult.Success(TextMatchType.Exact, []) : TextMatchResult.Failure();
+
+        public Task<TextMatchResult> MatchAsync(string text, string query, MatchOptions? options = null) =>
+            Task.FromResult(Match(text, query, options));
+
+        public void CacheKey(string key) { }
+        public void CacheKeys(IEnumerable<string>? keys) { }
+        public void ClearCache() { }
     }
 
     // Only the custom JS function is substituted; parsing and NCalc evaluation are real.

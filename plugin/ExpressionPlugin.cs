@@ -3,7 +3,8 @@ using Expression.Views;
 namespace Expression;
 
 public class ExpressionPlugin : PluginBase, IExpressionPluginFeature, IPluginMainWindowFeature,
-    ISearchableFeature, IExpressionEntryFeature, IInvocationPresentationFeature
+    ISearchableFeature, IExpressionEntryFeature, IInvocationPresentationFeature,
+    IAliasNameFeature, IHotkeyFeature, IPinnedFeature, IUseFeature, IResultActionProviderFeature
 {
     private readonly Action showMainWindow;
 
@@ -21,6 +22,12 @@ public class ExpressionPlugin : PluginBase, IExpressionPluginFeature, IPluginMai
         [
             ..PreloadPropertySource,
             ExpressionExtension.AllowCalculateWithoutAttachProperty,
+            AliasNameExtension.AliasNameProperty,
+            HotkeyExtension.HotkeyProperty,
+            PinnedExtension.IsPinnedProperty,
+            PinnedExtension.PinnedOrderProperty,
+            RecentExtension.UseCountProperty,
+            RecentExtension.LastUseTimeProperty,
         ];
     }
 
@@ -53,6 +60,7 @@ public class ExpressionPlugin : PluginBase, IExpressionPluginFeature, IPluginMai
     public ValueTask SearchAsync(SearchRequest request, IWriteOnlyResultList<SearchResult> writeOnlyResultList,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (request.IsEmptySearchText) return ValueTask.CompletedTask;
         if (!this.TryMatch(request.SearchText!, out var result, out var title))
         {
@@ -71,11 +79,26 @@ public class ExpressionPlugin : PluginBase, IExpressionPluginFeature, IPluginMai
         return ValueTask.CompletedTask;
     }
 
-    public Task InvokeAsync(InvokeContext context)
+    public async Task InvokeAsync(InvokeContext context)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
         OpenPluginMainWindow();
-        return Task.CompletedTask;
+
+        // 搜索首页由宿主管理固定项和最近使用项的统计。
+        if (context.Source is not (InvokeSource.Fixed or InvokeSource.RecentUsed))
+            await this.IncreaseAsync().ConfigureAwait(false);
+    }
+
+    public ValueTask<IEnumerable<ISearchResultAction>> GetActionAsync(SearchResult searchResult)
+    {
+        IEnumerable<ISearchResultAction> actions =
+        [
+            this.GetIsPinned() == true ? CancelPinAction.Instance : PinAction.Instance,
+            AliasNameAction.Instance,
+            HotKeyAction.Instance,
+        ];
+
+        return ValueTask.FromResult(actions);
     }
 
     public InvocationPresentation GetPresentation(InvocationPresentationRequest request) => new()
